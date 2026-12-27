@@ -14,8 +14,8 @@ from wepy.resampling.resamplers.revo import REVOResampler
 from wepy.sim_manager import Manager
 from wepy.util.mdtraj import mdtraj_to_json_topology
 from wepy.walker import Walker
-from wepy.work_mapper.mapper import Mapper, WorkerMapper
-from wepy.runners.bioemu2 import BioEmu2CPUWorker, BioEmu2GPUWorker, BioEmu2Runner
+from wepy.work_mapper.mapper import WorkerMapper
+from wepy.runners.bioemu2 import BioEmu2GPUWorker, BioEmu2Runner
 
 
 HERE = Path(__file__).resolve().parents[1]
@@ -57,9 +57,7 @@ def main():
     parser.add_argument("--checkpoint", default="bioemu2-preview")
     parser.add_argument("--checkpoint-path", type=Path, default=None)
     parser.add_argument("--cache-dir", type=Path, default=None)
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--walkers", type=int, default=48)
     parser.add_argument("--cycles", type=int, default=100)
     parser.add_argument("--lag-ns", type=float, default=1.0)
@@ -71,19 +69,8 @@ def main():
 
     if args.workers < 1 or args.walkers < 2 or args.cycles < 1:
         parser.error("workers/cycles must be positive and walkers must be at least 2")
-    if args.threads < 1:
-        parser.error("threads must be positive")
-    if args.workers == 1:
-        if args.device == "cpu":
-            import torch
-            torch.set_num_threads(args.threads)
-        mapper = Mapper()
-    elif args.device == "cuda":
-        mapper = WorkerMapper(num_workers=args.workers, worker_type=BioEmu2GPUWorker,
-                              device_ids=list(range(args.workers)))
-    else:
-        mapper = WorkerMapper(num_workers=args.workers, worker_type=BioEmu2CPUWorker,
-                              worker_attributes={"num_threads": args.threads})
+    mapper = WorkerMapper(num_workers=args.workers, worker_type=BioEmu2GPUWorker,
+                          device_ids=list(range(args.workers)))
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     if args.out.exists():
@@ -92,8 +79,7 @@ def main():
     source = md.load(str(args.start_pdb))
     runner = BioEmu2Runner(args.system_yaml, args.lag_ns, run_seed=args.seed,
                            msa_path=args.msa, checkpoint=args.checkpoint,
-                           checkpoint_path=args.checkpoint_path, cache_dir=args.cache_dir,
-                           device=args.device)
+                           checkpoint_path=args.checkpoint_path, cache_dir=args.cache_dir)
     initial_state = runner.initial_state(source)
     system = System.from_yaml(str(args.system_yaml))
     distance = NativeCADistance(system.topology, initial_state["positions"])

@@ -43,14 +43,13 @@ workflow. Checkpoint files can be selected with =--checkpoint= or
 
 * Run
 
-Run the following commands from =info/examples/BioEmu2_NTL9=. One worker runs
-in the current process. Multiple workers each cache a model in a separate process.
+Run the following commands from =info/examples/BioEmu2_NTL9=. Each persistent worker caches a model on one visible CUDA device.
 
 One visible GPU:
 
 #+begin_src shell
 python source/run_ntl9_revo.py --out ntl9_revo.wepy.h5 \
-  --device cuda --workers 1 --walkers 48 --cycles 100 --lag-ns 1.0 \
+  --workers 1 --walkers 48 --cycles 100 --lag-ns 1.0 \
   --msa /path/to/ntl9.a3m
 #+end_src
 
@@ -58,16 +57,18 @@ Four GPU workers (one persistent worker per CUDA device 0 through 3):
 
 #+begin_src shell
 python source/run_ntl9_revo.py --out ntl9_revo.wepy.h5 \
-  --device cuda --workers 4 --walkers 48 --cycles 100 --lag-ns 1.0 \
+  --workers 4 --walkers 48 --cycles 100 --lag-ns 1.0 \
   --msa /path/to/ntl9.a3m
 #+end_src
 
-CPU workers:
+On Slurm, activate the BioEmu2 environment and submit from this example directory.
+The script requests one whole GPU for a short REVO run. Override the GPU count,
+walkers, cycles and lag for production. Slurm supplies CPUs for job management
+and I/O. BioEmu2 propagation runs on CUDA.
 
 #+begin_src shell
-python source/run_ntl9_revo.py --out ntl9_revo_cpu.wepy.h5 \
-  --device cpu --workers 4 --threads 1 --walkers 48 --cycles 100 \
-  --lag-ns 1.0 --msa /path/to/ntl9.a3m
+sbatch run_gpu.sbatch --msa /path/to/ntl9.a3m
+sbatch --gpus=4 --cpus-per-task=16 --mem=96G --time=24:00:00 run_gpu.sbatch --walkers 48 --cycles 100 --lag-ns 10 --pmax 0.1 --merge-dist 0.1687 --msa /path/to/ntl9.a3m
 #+end_src
 
 The output is a normal wepy HDF5 file with walker positions, model time,

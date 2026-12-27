@@ -17,7 +17,7 @@ each endpoint is superposed on its own parent frame.
 Work mappers
     The model, alignment and trunk embeddings are cached once per process. Use
     ``WorkerMapper`` with ``BioEmu2GPUWorker`` (one persistent worker per GPU)
-    or ``BioEmu2CPUWorker`` (one persistent worker per CPU process), or the
+    or the
     serial ``Mapper``. ``TaskMapper`` starts a new process for every
     walker in every cycle and would reload the model for each segment. With
     the default "fork" start method, keep CUDA uninitialized in the parent.
@@ -25,7 +25,7 @@ Work mappers
 Seeds, replay and restart
     A segment's seed derives from (run_seed, replicate_id, absolute cycle,
     walker slot), so cloned daughters in different slots draw independent
-    noise. On CPU a segment replays bit for bit. On GPU, mixed precision and
+    noise. On GPU, mixed precision and
     fused kernels make a replay statistically equivalent but not necessarily
     bitwise identical. When continuing an earlier run, pass
     ``cycle_offset=<cycles already completed>`` so seeds continue instead of
@@ -39,7 +39,6 @@ import logging
 import multiprocessing as mp
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import time
 
 import numpy as np
@@ -50,7 +49,6 @@ from wepy.work_mapper.worker import Worker
 
 logger = logging.getLogger(__name__)
 
-# The CPU fallback below edits a checkpoint config key seen in this release.
 TESTED_BIOEMU2_VERSION = "0.1.0rc0"
 # Longer covalent bonds in a starting structure indicate a wrong atom mapping
 # or coordinates split across a periodic boundary.
@@ -118,32 +116,6 @@ def _warn_untested_version():
                        TESTED_BIOEMU2_VERSION, installed)
 
 
-def _load_cpu_model(checkpoint, checkpoint_path, cache_dir, device):
-    import yaml
-    from bioemu2 import load_model
-    from bioemu2.checkpoints import get_checkpoint_files, resolve_checkpoint_files
-
-    # The preview config selects fused CUDA triangle multiplication. BioEmu2's
-    # native PyTorch implementation uses the identical parameter layout.
-    files = (resolve_checkpoint_files(checkpoint_path) if checkpoint_path else
-             get_checkpoint_files(checkpoint, cache_dir=cache_dir))
-    config = yaml.safe_load(files.config_path.read_text())
-    try:
-        embedder = config["score_model"]["sequence_embedder"]
-        embedder["trimul_variant"]
-    except (KeyError, TypeError) as error:
-        raise RuntimeError(
-            "The checkpoint config has no score_model.sequence_embedder.trimul_variant. "
-            f"The CPU fallback was written for bioemu2 {TESTED_BIOEMU2_VERSION} and needs updating."
-        ) from error
-    embedder["trimul_variant"] = "full"
-    with TemporaryDirectory() as tmp:
-        local = Path(tmp) / "checkpoint.ckpt"
-        local.symlink_to(files.checkpoint_path.resolve())
-        local.with_name("config.yaml").write_text(yaml.safe_dump(config))
-        return load_model(checkpoint_path=local, device=device, precision="32-true", matmul_precision=None)
-
-
 def _load_msa(system, system_yaml, msa_path):
     from bioemu2 import get_msa
 
@@ -171,16 +143,13 @@ def _session(pid, system_yaml, device, checkpoint, checkpoint_path, cache_dir, m
     from bioemu2 import EmuSession, load_model
 
     device = torch.device(device)
-    if device.type == "cuda":
-        torch.cuda.set_device(device)
-        use_bf16 = torch.cuda.get_device_capability(device)[0] >= 8
-        model = load_model(checkpoint=None if checkpoint_path else checkpoint,
-                           checkpoint_path=checkpoint_path, cache_dir=cache_dir if not checkpoint_path else None,
-                           device=device, precision="bf16-mixed" if use_bf16 else "32-true")
-    elif device.type == "cpu":
-        model = _load_cpu_model(checkpoint, checkpoint_path, cache_dir, device)
-    else:
-        raise ValueError(f"Unsupported BioEmu2 device: {device}")
+    if not torch.cuda.is_available():
+        raise RuntimeError("BioEmu2Runner requires a visible CUDA GPU. Check the job allocation.")
+    torch.cuda.set_device(device)
+    use_bf16 = torch.cuda.get_device_capability(device)[0] >= 8
+    model = load_model(checkpoint=None if checkpoint_path else checkpoint,
+                       checkpoint_path=checkpoint_path, cache_dir=cache_dir if not checkpoint_path else None,
+                       device=device, precision="bf16-mixed" if use_bf16 else "32-true")
     if not model.supports_propagation:
         raise ValueError("BioEmu2 checkpoint does not support time-lagged propagation")
     system = _system(system_yaml)
@@ -221,6 +190,10 @@ class BioEmu2Runner(Runner):
         self.cache_dir = Path(cache_dir).resolve() if cache_dir else None
         self.msa_path = Path(msa_path).resolve() if msa_path else None
         self.device = str(device)
+        if self.device != "cuda" and not (
+            self.device.startswith("cuda:") and self.device[5:].isdigit()
+        ):
+            raise ValueError("BioEmu2Runner requires device='cuda' or 'cuda:N'")
         self.record_physicality = bool(record_physicality)
 
     def initial_state(self, structure, frame=0):
@@ -256,10 +229,8 @@ class BioEmu2Runner(Runner):
         import torch
 
         device = torch.device(self.device)
-        if device.type == "cuda":
-            index = (platform_kwargs or {}).get("DeviceIndex", device.index)
-            device = torch.device("cuda", int(index) if index is not None else torch.cuda.current_device())
-        return device
+        index = (platform_kwargs or {}).get("DeviceIndex", device.index)
+        return torch.device("cuda", 0 if index is None else int(index))
 
     def run_segment(self, walker, segment_length, *, cycle_idx, walker_idx,
                     platform_kwargs=None, **kwargs):
@@ -313,15 +284,3 @@ class BioEmu2GPUWorker(Worker):
     def run_task(self, task):
         device_id = self.mapper_attributes["device_ids"][self._worker_idx]
         return task(platform_kwargs={"DeviceIndex": str(device_id)})
-
-
-class BioEmu2CPUWorker(Worker):
-    """Persistent WorkerMapper process for CPU BioEmu2 inference."""
-
-    NAME_TEMPLATE = "BioEmu2CPUWorker-{}"
-
-    def run(self):
-        import torch
-
-        torch.set_num_threads(int(self.attributes.get("num_threads", 1)))
-        super().run()
