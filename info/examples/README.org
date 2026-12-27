@@ -3,3 +3,9 @@
 
 See the [[../users_guide.org][User's Guide]] for more information on how to run these in
 general.
+
+* Molecular simulation runners
+
+- [[BioEmu2_NTL9/README.org][BioEmu2 NTL9 REVO weighted ensemble]]: coordinate-conditioned BioEmu2
+  propagation with the standard REVO resampler and persistent GPU or CPU
+  workers.

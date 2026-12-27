@@ -1,0 +1,88 @@
+#+title: NTL9 BioEmu2 REVO weighted ensemble
+
+This example uses BioEmu2's coordinate-conditioned, time-lagged propagation as
+the wepy runner and the standard wepy REVO resampler. Each wepy cycle advances
+each walker by one BioEmu2 transition. The transition lag is set with
+#+begin_src text
+--lag-ns 1.0
+#+end_src
+and the simulation must use a wepy segment length of =1= (the example does
+this when it calls =Manager.run_simulation=).
+
+* Files
+
+- =inputs/system.yaml= describes the NTL9 sequence passed to BioEmu2.
+- =inputs/ntl9_folded_start.pdb= contains the protein atoms from the folded
+  =HK_NTL9/andrew_package/NTL9_WE/inputs/ntl9_folded_start.pdb= structure. The runner
+  maps the PDB atoms into BioEmu2's canonical topology by chain, residue and
+  atom identity.
+- =source/run_ntl9_revo.py= creates the walkers, runner, native C-alpha
+  distance, REVO resampler, worker mapper and HDF5 reporter.
+
+The distance is a squared difference between vectors of native C-alpha pair
+distances. REVO uses the NTL9 example defaults =char_dist=0.2305= and
+=merge_dist=0.1687=. Recalibrate these values for a different distance metric
+or system. For a small demonstration, set =--pmax= above twice the initial
+walker weight so REVO can merge a pair.
+
+* Install
+
+From the wepy repository root, install this checkout into an environment with
+MDTraj and [[https://github.com/microsoft/bioemu2][BioEmu2]] (including its compatible PyTorch build). BioEmu2
+and PyTorch are optional dependencies of wepy and are intentionally not added
+to wepy's base requirements.
+
+#+begin_src shell
+python -m pip install -e .
+#+end_src
+
+The example needs an NTL9 alignment. Supply a precomputed A3M with =--msa=;
+without one, BioEmu2 may fetch or reuse an alignment through its normal MSA
+workflow. Checkpoint files can be selected with =--checkpoint= or
+=--checkpoint-path=.
+
+* Run
+
+Run the following commands from =info/examples/BioEmu2_NTL9=. One worker runs
+in the current process. Multiple workers each cache a model in a separate process.
+
+One visible GPU:
+
+#+begin_src shell
+python source/run_ntl9_revo.py --out ntl9_revo.wepy.h5 \
+  --device cuda --workers 1 --walkers 48 --cycles 100 --lag-ns 1.0 \
+  --msa /path/to/ntl9.a3m
+#+end_src
+
+Four GPU workers (one persistent worker per CUDA device 0 through 3):
+
+#+begin_src shell
+python source/run_ntl9_revo.py --out ntl9_revo.wepy.h5 \
+  --device cuda --workers 4 --walkers 48 --cycles 100 --lag-ns 1.0 \
+  --msa /path/to/ntl9.a3m
+#+end_src
+
+CPU workers:
+
+#+begin_src shell
+python source/run_ntl9_revo.py --out ntl9_revo_cpu.wepy.h5 \
+  --device cpu --workers 4 --threads 1 --walkers 48 --cycles 100 \
+  --lag-ns 1.0 --msa /path/to/ntl9.a3m
+#+end_src
+
+The output is a normal wepy HDF5 file with walker positions, model time,
+physicality flags and REVO genealogy/resampling records. The reported model
+time is the sum of BioEmu2 lag intervals; it is not an MD integration time.
+This example starts a new run and uses exclusive output creation. For a
+production extension workflow, persist the post-resampling walkers and pass a
+matching =cycle_offset= to =BioEmu2Runner= so segment seeds continue correctly.
+
+* Using the runner for another system
+
+Pass your BioEmu2 system YAML and a matching starting structure to the
+runner. For a protein–ligand complex the YAML must describe the ligand, and
+the starting coordinates must include every atom required by the model
+topology, including the ligand atoms. This example exercises apo NTL9.
+Choose a wepy distance for the motions you want REVO to distinguish. For
+example, a protein–ligand distance can use internal atom-pair distances
+computed from the walker's positions in nm. BioEmu2 supplies no periodic box.

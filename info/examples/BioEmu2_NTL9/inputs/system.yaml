@@ -1,0 +1,8 @@
+entities:
+- entity_type: protein
+  asym_ids:
+  - A
+  sequence: MKVIFLKDVKGMGKKGEIKNVADGYANNFLFKQGLAIEA
+  mods: []
+bonds: []
+asym_id_to_author_id: {}

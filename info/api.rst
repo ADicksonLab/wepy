@@ -84,6 +84,7 @@ Runners
 ^^^^^^^
 
 * :any:`OpenMM </_api/wepy.runners.openmm>`
+* :any:`BioEmu2 </_api/wepy.runners.bioemu2>`
 
 Work Mapper
 ^^^^^^^^^^^

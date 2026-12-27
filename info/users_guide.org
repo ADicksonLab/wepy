@@ -490,7 +490,7 @@ Some examples of off-the-shelf components are:
 
 #+begin_export rst
 ,* :class:`wepy.runners.openmm.OpenMMRunner`
-,* :class:`wepy.runners.openmm.OpenMMRunner`
+,* :class:`wepy.runners.bioemu2.BioEmu2Runner`
 ,* :class:`wepy.resampling.resamplers.revo.REVOResampler`
 ,* :class:`wepy.resampling.distances.receptor.UnbindingDistance`
 ,* :class:`wepy.boundary_conditions.receptor.UnbindingBC`
