@@ -79,9 +79,33 @@ sbatch --gpus=4 --cpus-per-task=16 --mem=96G --time=24:00:00 run_gpu.sbatch --wa
 The output is a normal wepy HDF5 file with walker positions, model time,
 physicality flags and REVO genealogy/resampling records. The reported model
 time is the sum of BioEmu2 lag intervals; it is not an MD integration time.
-This example starts a new run and uses exclusive output creation. For a
-production extension workflow, persist the post-resampling walkers and pass a
-matching =cycle_offset= to =BioEmu2Runner= so segment seeds continue correctly.
+
+* Extend a run
+
+Keep the HDF5 file and its =.restart.npz= companion together. After each
+completed cycle, the example writes the HDF5 records, then atomically replaces
+the checkpoint with the walkers after cloning and merging, their weights,
+the completed cycle count, simulation settings, and REVO random state.
+
+#+begin_src shell
+python source/run_ntl9_revo.py --out ntl9_revo.wepy.h5 --extend 10 --workers 1
+# For a Slurm run, specify its original HDF5 filename, including the job ID.
+sbatch run_gpu.sbatch --extend 10 --out ntl9_revo-12345.wepy.h5
+#+end_src
+
+=--extend 10= adds ten cycles and records a linked continuation run in the
+same HDF5 file. The driver restores the propagation seed offset, reference
+structure, distance parameters and lag. You can change the worker count.
+Keep the model weights and BioEmu2 environment fixed, and keep the original
+PDB, system YAML and any supplied alignment available. The driver checks
+these input files against their saved digests. A run created before
+checkpointing was added has no saved resampled ensemble or REVO random state.
+
+If a job stops between the HDF5 write and checkpoint replacement, the two
+files can describe different cycles. Extension then stops before appending.
+Restore a matching pair from backup. For reproducible comparisons, use the
+same model, alignment and GPU configuration; GPU arithmetic can vary between
+environments.
 
 * Using the runner for another system
 
@@ -92,3 +116,17 @@ topology, including the ligand atoms. This example exercises apo NTL9.
 Choose a wepy distance for the motions you want REVO to distinguish. For
 example, a protein–ligand distance can use internal atom-pair distances
 computed from the walker's positions in nm. BioEmu2 supplies no periodic box.
+
+For distances between atom pairs, use =AtomPairDistance(..., periodic=False)=.
+For RMSD to a fixed reference, first superpose each walker on that reference
+using a consistent atom selection. Raw Cartesian differences can include
+translation and rotation of the walker relative to the reference.
+
+The NTL9 exploration run uses no boundary condition. For a recycling study,
+define the target (for example, a native-contact threshold) and the source
+ensemble. Implement the target using positions alone. The stock receptor
+unbinding and rebinding routines read =box_vectors=.
+
+When BioEmu2 fetches an alignment, the worker processes coordinate through a
+lock in its MSA cache. Set =BIOEMU2_MSA_CACHE= to a directory writable by all
+workers to use a shared cache. Passing =--msa= uses the supplied file directly.

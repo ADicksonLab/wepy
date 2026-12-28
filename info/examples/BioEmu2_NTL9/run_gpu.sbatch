@@ -14,8 +14,18 @@ cd "${SLURM_SUBMIT_DIR:?Submit from info/examples/BioEmu2_NTL9}"
 export PYTHONPATH="$PWD/../../../src${PYTHONPATH:+:$PYTHONPATH}"
 nvidia-smi -L
 
+# Use the saved simulation settings on extension; only the GPU allocation is new.
+gpu_args=(--workers "${SLURM_GPUS_ON_NODE:?Expected a GPU allocation}")
+for option in "$@"; do
+    case "$option" in
+        --extend|--extend=*)
+            exec "${BIOEMU2_PYTHON:-python}" -u source/run_ntl9_revo.py "${gpu_args[@]}" "$@"
+            ;;
+    esac
+done
+
 # Small GPU check by default. Command-line arguments override these settings.
 exec "${BIOEMU2_PYTHON:-python}" -u source/run_ntl9_revo.py \
-    --workers "${SLURM_GPUS_ON_NODE:?Expected a GPU allocation}" \
+    "${gpu_args[@]}" \
     --walkers 4 --cycles 2 --lag-ns 1 --pmax 1 --merge-dist 10 \
     --out "ntl9_revo-${SLURM_JOB_ID}.wepy.h5" "$@"

@@ -12,7 +12,9 @@ Walker states
 Build initial states with ``BioEmu2Runner.initial_state``. The model has no
 periodic box, so states carry no ``box_vectors``. Use distance metrics and
 boundary conditions that do not need one, and that ignore rigid-body motion:
-each endpoint is superposed on its own parent frame.
+each endpoint is superposed on its own parent frame. For pair distances use
+``AtomPairDistance(..., periodic=False)``. Align on a common atom selection
+before computing coordinate RMSD to a fixed reference.
 
 Work mappers
     The model, alignment and trunk embeddings are cached once per process. Use
@@ -84,7 +86,14 @@ def model_atom_indices(source, target):
             matches[identity] = atom.index
     missing = needed.difference(matches)
     if missing:
-        raise ValueError(f"Source lacks {len(missing)} required atoms, including {next(iter(missing))}")
+        # Follow model order so diagnostics are reproducible across processes.
+        examples = [k for k in wanted if k in missing][:10]
+        chains = sorted({str(chain.chain_id) for chain in source.chains})
+        raise ValueError(
+            f"Source lacks {len(missing)} required atoms. First missing "
+            f"(chain, residue number, residue name, atom, element): {examples}. "
+            f"Source chain IDs: {chains}. Check chain IDs and residue numbering."
+        )
     return np.array([matches[k] for k in wanted], dtype=int)
 
 
@@ -116,7 +125,7 @@ def _warn_untested_version():
                        TESTED_BIOEMU2_VERSION, installed)
 
 
-def _load_msa(system, system_yaml, msa_path):
+def _load_msa(system, msa_path):
     from bioemu2 import get_msa
 
     if msa_path:
@@ -124,7 +133,11 @@ def _load_msa(system, system_yaml, msa_path):
     logger.warning("No msa_path given: fetching or reusing a ColabFold alignment. "
                    "Pass a pre-fetched A3M for production runs.")
     # Workers start together; one fetches while the others wait for the disk cache.
-    with open(f"{system_yaml}.msa.lock", "a") as lock:
+    from bioemu2.msa.colabfold import msa_cache_dir
+
+    cache = msa_cache_dir()
+    cache.mkdir(parents=True, exist_ok=True)
+    with (cache / ".wepy-msa.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         return get_msa(system)
 
@@ -140,12 +153,16 @@ def _session(pid, system_yaml, device, checkpoint, checkpoint_path, cache_dir, m
     _warn_untested_version()
     start = time.time()
     import torch
-    from bioemu2 import EmuSession, load_model
 
     device = torch.device(device)
     if not torch.cuda.is_available():
         raise RuntimeError("BioEmu2Runner requires a visible CUDA GPU. Check the job allocation.")
+    count = torch.cuda.device_count()
+    if device.index is None or not 0 <= device.index < count:
+        raise ValueError(f"Assigned {device}, but worker PID {pid} sees {count} CUDA device(s)")
     torch.cuda.set_device(device)
+    from bioemu2 import EmuSession, load_model
+
     use_bf16 = torch.cuda.get_device_capability(device)[0] >= 8
     model = load_model(checkpoint=None if checkpoint_path else checkpoint,
                        checkpoint_path=checkpoint_path, cache_dir=cache_dir if not checkpoint_path else None,
@@ -153,7 +170,7 @@ def _session(pid, system_yaml, device, checkpoint, checkpoint_path, cache_dir, m
     if not model.supports_propagation:
         raise ValueError("BioEmu2 checkpoint does not support time-lagged propagation")
     system = _system(system_yaml)
-    session = EmuSession(system, model=model, msa=_load_msa(system, system_yaml, msa_path),
+    session = EmuSession(system, model=model, msa=_load_msa(system, msa_path),
                          mode="equilibrium")
     logger.info("Loaded BioEmu2 on %s in %.1f s (PID %d)", device, time.time() - start, pid)
     return session, system
@@ -223,15 +240,7 @@ class BioEmu2Runner(Runner):
         sequence = np.random.SeedSequence(
             [self.run_seed, self.replicate_id, self.cycle_offset + cycle_idx, walker_idx]
         )
-        # uint32, not uint64, so the seed is valid for every generator BioEmu2
-        # might seed with it. Its propagation path reaches torch.manual_seed,
-        # which takes the full 64-bit range, but the bioemu2.rng helper
-        # seed_random_generators also calls np.random.seed, which raises above
-        # 2**32 - 1. Two segments sharing a 32-bit seed is harmless here: they
-        # start from different coordinates, so they denoise to different
-        # endpoints, and a collision between same-cycle clones of one parent
-        # has probability 2**-32 per pair.
-        return int(sequence.generate_state(1, dtype=np.uint32)[0])
+        return int(sequence.generate_state(1, dtype=np.uint64)[0])
 
     def _device(self, platform_kwargs):
         import torch
@@ -278,6 +287,8 @@ class BioEmu2Runner(Runner):
                 logger.warning("Cycle %d walker %d endpoint fails physicality checks: %s",
                                absolute_cycle, walker_idx, reason)
             fields["physicality_passed"] = np.array([passed])
+        else:
+            fields.pop("physicality_passed", None)
         return Walker(WalkerState(**fields), walker.weight)
 
 
