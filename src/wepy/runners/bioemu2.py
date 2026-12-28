@@ -223,7 +223,15 @@ class BioEmu2Runner(Runner):
         sequence = np.random.SeedSequence(
             [self.run_seed, self.replicate_id, self.cycle_offset + cycle_idx, walker_idx]
         )
-        return int(sequence.generate_state(1, dtype=np.uint64)[0])
+        # uint32, not uint64, so the seed is valid for every generator BioEmu2
+        # might seed with it. Its propagation path reaches torch.manual_seed,
+        # which takes the full 64-bit range, but the bioemu2.rng helper
+        # seed_random_generators also calls np.random.seed, which raises above
+        # 2**32 - 1. Two segments sharing a 32-bit seed is harmless here: they
+        # start from different coordinates, so they denoise to different
+        # endpoints, and a collision between same-cycle clones of one parent
+        # has probability 2**-32 per pair.
+        return int(sequence.generate_state(1, dtype=np.uint32)[0])
 
     def _device(self, platform_kwargs):
         import torch
