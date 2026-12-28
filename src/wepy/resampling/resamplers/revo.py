@@ -68,7 +68,10 @@ class REVOResampler(CloneMergeResampler):
        accumulation of too much weight in one walker.
 
        merge_dist: This is the merge-distance threshold. The distance
-        between merged walkers should be less than this value.
+        between merged walkers should be less than this value. With a merge
+        count limit, setting merge_dist to None disables distance filtering.
+
+       n_merge_max: Maximum number of accepted pair merges per cycle.
 
     The resample function, called during every cycle, takes the
     ensemble of walkers and performs the follow steps:
@@ -125,6 +128,9 @@ class REVOResampler(CloneMergeResampler):
         "variation",
     )
 
+    # Resamplers restored from older pickles have no instance-level merge cap.
+    n_merge_max = None
+
     def __init__(
         self,
         merge_dist=None,
@@ -138,6 +144,7 @@ class REVOResampler(CloneMergeResampler):
         dist_exponent=4,
         seed=None,
         num_proc=1,
+        n_merge_max=None,
         **kwargs
     ):
         """Constructor for the REVO Resampler.
@@ -149,9 +156,13 @@ class REVOResampler(CloneMergeResampler):
           The distance exponent that modifies distance and weight novelty
           relative to each other in the variation equation.
 
-        merge_dist : float
+        merge_dist : float or None
             The merge distance threshold. Units should be the same as
-            the distance metric.
+            the distance metric. Pass None with a cap to allow any distance.
+
+        n_merge_max : int or None, optional
+            Maximum number of accepted merges per cycle. Zero disables merges
+            and their paired clones. The default (None) leaves merges uncapped.
 
         char_dist : float
             The characteristic distance value. It is calculated by
@@ -201,7 +212,16 @@ class REVOResampler(CloneMergeResampler):
             **kwargs
         )
 
-        assert merge_dist is not None, "Merge distance must be given."
+        if n_merge_max is not None:
+            if isinstance(n_merge_max, (bool, np.bool_)) or not isinstance(
+                n_merge_max, (int, np.integer)
+            ):
+                raise TypeError("n_merge_max must be a non-negative integer or None")
+            if n_merge_max < 0:
+                raise ValueError("n_merge_max must be non-negative")
+            n_merge_max = int(n_merge_max)
+        elif merge_dist is None:
+            raise ValueError("Specify merge_dist or n_merge_max")
         assert distance is not None, "Distance object must be given."
         assert char_dist is not None, "Characteristic distance value (d0) must be given"
         assert init_state is not None, "An initial state must be given."
@@ -210,7 +230,8 @@ class REVOResampler(CloneMergeResampler):
         self.lpmin = np.log(self.pmin / 100)
         self.dist_exponent = dist_exponent
 
-        self.merge_dist = merge_dist
+        self.n_merge_max = n_merge_max
+        self.merge_dist = np.inf if merge_dist is None else merge_dist
         self.merge_alg = merge_alg
 
         # the distance metric
@@ -460,8 +481,9 @@ class REVOResampler(CloneMergeResampler):
         # maximize the variance through cloning and merging
         logger.info("Starting variance optimization: {}".format(variation))
 
+        n_merges = 0
         productive = True
-        while productive:
+        while productive and (self.n_merge_max is None or n_merges < self.n_merge_max):
             productive = False
             # find min and max walker_variationss, alter new_amp
 
@@ -535,12 +557,11 @@ class REVOResampler(CloneMergeResampler):
                     # if there are any walkers left, get the distances of
                     # the close walkers to the min walker_variations walker if that
                     # distance is less than the maximum merge distance
-                    if len(closewalks) > 0:
-                        closewalks_dists = [
-                            (distance_matrix[min_idx][i], i)
-                            for i in closewalks
-                            if distance_matrix[min_idx][i] < (self.merge_dist)
-                        ]
+                    closewalks_dists = [
+                        (distance_matrix[min_idx][i], i)
+                        for i in closewalks
+                        if distance_matrix[min_idx][i] < self.merge_dist
+                    ]
 
                     # if any were found set this as the closewalk
                     if len(closewalks_dists) > 0:
@@ -615,6 +636,7 @@ class REVOResampler(CloneMergeResampler):
                     # increase the number of clones that the cloned
                     # walker has
                     walker_clone_nums[max_idx] += 1
+                    n_merges += 1
 
                     # new variation for starting new stage
                     new_variation, walker_variations = self._calc_variation(

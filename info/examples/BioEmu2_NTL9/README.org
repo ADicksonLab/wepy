@@ -25,6 +25,11 @@ distances. REVO uses the NTL9 example defaults =char_dist=0.2305= and
 or system. For a small demonstration, set =--pmax= above twice the initial
 walker weight so REVO can merge a pair.
 
+Use =--n-merge-max 5= for the lab's five-merge limit per cycle. The
+distance cutoff still applies. Use =--merge-dist inf --n-merge-max 5=
+to drop the distance cutoff. Omitting =--n-merge-max= preserves the
+uncapped behavior of earlier versions of this example.
+
 * Install
 
 From the wepy repository root, install this checkout into an environment with

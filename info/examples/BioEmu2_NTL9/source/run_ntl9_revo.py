@@ -65,7 +65,11 @@ def main():
     parser.add_argument("--pmax", type=float, default=0.1, help="Maximum merged walker weight")
     parser.add_argument("--char-dist", type=float, default=0.2305)
     parser.add_argument("--merge-dist", type=float, default=0.1687)
+    parser.add_argument("--n-merge-max", type=int, default=None,
+                        help="Maximum accepted REVO merges per cycle (default: uncapped)")
     args = parser.parse_args()
+    if args.n_merge_max is not None and args.n_merge_max < 0:
+        parser.error("--n-merge-max must be non-negative")
 
     if args.workers < 1 or args.walkers < 2 or args.cycles < 1:
         parser.error("workers/cycles must be positive and walkers must be at least 2")
@@ -86,6 +90,7 @@ def main():
     walkers = [Walker(initial_state, 1.0 / args.walkers) for _ in range(args.walkers)]
     resampler = REVOResampler(distance=distance, init_state=initial_state,
                               char_dist=args.char_dist, merge_dist=args.merge_dist,
+                              n_merge_max=args.n_merge_max,
                               pmin=1e-12, pmax=args.pmax, dist_exponent=4, seed=args.seed)
     reporter = WepyHDF5Reporter(
         file_path=str(args.out), mode="x", topology=mdtraj_to_json_topology(system.topology),
