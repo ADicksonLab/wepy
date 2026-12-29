@@ -76,9 +76,6 @@ wepy --help
 #+end_src
 
 ** Citations
-
-Current [[https://zenodo.org/badge/latestdoi/101077926][Zenodo DOI]].
-
 Cite software as:
 
 #+begin_example
