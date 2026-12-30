@@ -211,16 +211,9 @@ class DistanceTICAProjector(Projector):
             disp_vecs = shorten_vecs(disp_vecs, box_lengths)
 
         dists = np.linalg.norm(disp_vecs, axis=1)
-        print(
-            "DistanceTICAProjector transform input: "
-            f"ndim={dists.ndim}, shape={dists.shape}"
-        )
+
         proj = self.model.transform(dists)
         projection_array = np.asarray(proj)
-        print(
-            "DistanceTICAProjector transform output: "
-            f"ndim={projection_array.ndim}, shape={projection_array.shape}"
-        )
 
         if projection_array.ndim == 0 or projection_array.shape[-1] != self.ndim:
             raise ValueError(
@@ -341,16 +334,8 @@ class CoordTICAProjector(Projector):
 
         feat_coord = feat_coords.reshape(1, -1)
 
-        print(
-            "CoordTICAProjector transform input: "
-            f"ndim={feat_coord.ndim}, shape={feat_coord.shape}"
-        )
         proj = self.model.transform(feat_coord)
         projection_array = np.asarray(proj)
-        print(
-            "CoordTICAProjector transform output: "
-            f"ndim={projection_array.ndim}, shape={projection_array.shape}"
-        )
 
         if projection_array.ndim == 0 or projection_array.shape[-1] != self.ndim:
             raise ValueError(
